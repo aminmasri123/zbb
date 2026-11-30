@@ -63,7 +63,7 @@
 
                 <!-- ================= STAMMDATEN ================= -->
                 <CareerGoalSection v-if="activeTab === 'Zielvereinbarung' && props.activeParticipationId" :key="props.activeParticipationId" :participation-id="props.activeParticipationId" :can-edit="can('teilnehmer.update')" />
-                <Stammdaten v-if="activeTab === 'Stammdaten'" :teilnehmer="teilnehmer" :betreuer="props.betreuer" :import-details="props.participantImportDetails" :show-customer-number="Boolean(props.participantProfile.customer_number_in_stammdaten) && !props.participantProfile.enabled_tabs.includes('sozialdaten')" />
+                <Stammdaten v-if="activeTab === 'Stammdaten'" :teilnehmer="teilnehmer" :betreuer="props.betreuer" :import-details="props.participantImportDetails" :school-assignments="props.participantSchoolAssignments" :show-customer-number="Boolean(props.participantProfile.customer_number_in_stammdaten) && !props.participantProfile.enabled_tabs.includes('sozialdaten')" />
 
                 <!-- ================= Sozialdaten ================= -->
                 <div v-if="activeTab === 'Sozialdaten'">
@@ -2258,6 +2258,7 @@
         arbeitsvermittler: Array,
         activeParticipationId: Number,
         participantImportDetails: Object,
+        participantSchoolAssignments: { type: Array, default: null },
         intakeChecklist: { type: Array, default: () => [] },
         participationTasks: { type: Array, default: () => [] },
         completionChecklist: { type: Array, default: () => [] },

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Berechtigungskategorie;
+use App\Models\Partner;
 use App\Models\Personen;
 use App\Models\Projekt;
 use App\Models\ProjektHasPersonen;
@@ -134,6 +135,51 @@ class ProjectParticipantProfileConfigurationTest extends TestCase
         ])->assertRedirect();
         $this->assertNull($social->fresh()->kundennummer);
         $this->assertEquals(1, $social->fresh()->behinderung);
+    }
+
+    public function test_bop_school_assignment_can_be_edited_in_stammdaten(): void
+    {
+        $user = User::factory()->create();
+        $this->givePermission($user, 'teilnehmer.update');
+        $location = Standort::factory()->create();
+        $project = Projekt::factory()->create(['name' => 'BOP']);
+        $participant = Personen::factory()->create(['typ' => 'teilnehmer']);
+        $this->assign($project, $user->person, $location);
+        $this->assign($project, $participant, $location);
+        $user->update(['current_team_id' => $project->id]);
+
+        $school = Partner::query()->create(['name' => 'Projektschule']);
+        $otherSchool = Partner::query()->create(['name' => 'Andere Schule']);
+        $project->partners()->attach($school->id);
+        $assignmentData = ['schuljahr' => '2025/2026', 'klasse' => '8.1', 'teil' => '2', 'eee' => true];
+        $assignment = $participant->schueler()->create([...$assignmentData, 'schule_id' => $school->id]);
+        $otherAssignment = $participant->schueler()->create([...$assignmentData, 'schule_id' => $otherSchool->id]);
+
+        $profile = route('teilnehmer.edit', $participant->id);
+        $update = route('teilnehmer.update', $participant->id);
+        $this->actingAs($user)->get($profile)->assertOk()->assertInertia(fn ($page) => $page
+            ->has('participantSchoolAssignments', 1)
+            ->where('participantSchoolAssignments.0.id', $assignment->id)
+            ->where('participantSchoolAssignments.0.klasse', '8.1'));
+
+        $payload = [
+            'vorname' => $participant->vorname,
+            'nachname' => $participant->nachname,
+            'geschlecht' => 'm',
+            'geburtsdatum' => '2012-01-01',
+            'schulzuordnung' => ['id' => $assignment->id, 'schuljahr' => '2026/2027', 'klasse' => '9.2'],
+        ];
+        $this->from($profile)->withHeader('X-Inertia', 'true')->patch($update, $payload)->assertRedirect($profile);
+        $this->assertSame('9.2', $assignment->fresh()->klasse);
+        $this->assertSame('2026/2027', $assignment->fresh()->schuljahr);
+        $this->assertSame('2', $assignment->fresh()->teil);
+        $this->assertTrue($assignment->fresh()->eee);
+
+        $payload['schulzuordnung']['id'] = $otherAssignment->id;
+        $this->from($profile)->patch($update, $payload)
+            ->assertRedirect($profile)
+            ->assertSessionHasErrors('schulzuordnung.id');
+        $this->assertSame('8.1', $otherAssignment->fresh()->klasse);
     }
 
     public function test_pa_signatures_can_be_enabled_ordered_and_disabled(): void

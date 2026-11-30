@@ -876,6 +876,14 @@ class TeilnehmerController extends Controller
             'arbeitsvermittler' => $arbeitsvermittler,
             'activeParticipationId' => $activeParticipation?->id,
             'participantImportDetails' => $activeParticipation?->import_entry_data,
+            'participantSchoolAssignments' => $portalProject && $this->participantSchoolContextEnabled($portalProject)
+                ? $this->participantSchoolAssignments($personen, $portalProject)
+                    ->with('schule:id,name')
+                    ->orderByDesc('schuljahr')
+                    ->orderBy('teil')
+                    ->orderBy('id')
+                    ->get(['id', 'schule_id', 'teil', 'schuljahr', 'klasse'])
+                : null,
             'intakeChecklist' => $intakeChecklist,
             'participationTasks' => $participationTasks,
             'completionChecklist' => $completionChecklist,
@@ -953,8 +961,38 @@ class TeilnehmerController extends Controller
                 $validatedData += $request->validate(['kundennummer' => ['sometimes', 'nullable', 'string', 'max:255']]);
             }
 
-            DB::transaction(function () use ($teilnehmer, $validatedData): void {
-                $teilnehmer->update(collect($validatedData)->except('kundennummer')->all());
+            if ($request->has('schulzuordnung')) {
+                $validatedData += $request->validate([
+                    'schulzuordnung' => ['required', 'array:id,schuljahr,klasse'],
+                    'schulzuordnung.id' => ['required', 'integer'],
+                    'schulzuordnung.schuljahr' => ['required', 'string', 'max:20'],
+                    'schulzuordnung.klasse' => ['required', 'string', 'max:50'],
+                ]);
+            }
+
+            DB::transaction(function () use ($teilnehmer, $activeProject, $validatedData, $request): void {
+                if (isset($validatedData['schulzuordnung'])) {
+                    $schoolData = $validatedData['schulzuordnung'];
+                    $assignment = $this->participantSchoolContextEnabled($activeProject)
+                        && Personen::query()->visibleForUser($request->user())->whereKey($teilnehmer->id)->exists()
+                        ? $this->participantSchoolAssignments($teilnehmer, $activeProject)
+                            ->lockForUpdate()
+                            ->find($schoolData['id'])
+                        : null;
+
+                    if (! $assignment) {
+                        throw ValidationException::withMessages([
+                            'schulzuordnung.id' => 'Die Schulzuordnung kann in diesem Projekt nicht bearbeitet werden.',
+                        ]);
+                    }
+
+                    $assignment->update([
+                        'schuljahr' => $schoolData['schuljahr'],
+                        'klasse' => $schoolData['klasse'],
+                    ]);
+                }
+
+                $teilnehmer->update(collect($validatedData)->except(['kundennummer', 'schulzuordnung'])->all());
 
                 if (array_key_exists('kundennummer', $validatedData)) {
                     PersonenHasSozialedaten::updateOrCreate(
@@ -966,6 +1004,10 @@ class TeilnehmerController extends Controller
 
             return back()->with('success', 'Teilnehmer wurde erfolgreich aktualisiert.');
         } catch (ValidationException $e) {
+            if ($request->header('X-Inertia')) {
+                throw $e;
+            }
+
             return response()->json(['message' => 'Validation Error', 'errors' => $e->errors()], 422);
         } catch (Exception $e) {
             return response()->json([
@@ -1521,6 +1563,11 @@ class TeilnehmerController extends Controller
     {
         return $project->usesBopParticipantOverviewPreset()
             || $project->rule('participant_parts_enabled', false);
+    }
+
+    private function participantSchoolAssignments(Personen $participant, Projekt $project): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $participant->schueler()->whereIn('schule_id', $project->partners()->pluck('partners.id'));
     }
 
     private function cleanImportValue($value)
