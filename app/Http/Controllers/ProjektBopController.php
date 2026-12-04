@@ -831,9 +831,16 @@ class ProjektBopController extends Controller
         $klassen = $teilnehmer->pluck('klasse')->unique()->implode(', ');
         $schulform = PersonenIstSchueler::query()->schulform($teilnehmer);
         $days = collect();
+        $planning = app(PackagePlanning::class);
+        $plannedDates = fn (string $type) => $projekt
+            ? $planning->datesForPhase($projekt->id, $schulId, $schuljahr, $teil, $type)
+            : [];
+        $rolltagDates = $plannedDates('roll_day');
+        $workshopDates = $plannedDates('workshop_days');
+        $feedbackDates = $plannedDates('wt_feedback');
 
-        if ($rolltagDate) {
-            $date = Carbon::parse($rolltagDate)->toDateString();
+        foreach ($rolltagDates ?: array_filter([$rolltagDate]) as $rollDate) {
+            $date = Carbon::parse($rollDate)->toDateString();
             $days->push([
                 'id' => 'rolltag-' . $date,
                 'date' => $date,
@@ -854,7 +861,28 @@ class ProjektBopController extends Controller
             ]);
         }
 
-        $days = $days->merge($this->bibbGeneratedGroupDays($schulId, $schuljahr, $teil, $teilnehmer));
+        $groupDays = $this->bibbGeneratedGroupDays($schulId, $schuljahr, $teil, $teilnehmer)->keyBy('date');
+        $workshopDays = $workshopDates
+            ? collect($workshopDates)->map(fn ($date) => $groupDays->get($date) ?? [
+                'id' => 'planung-' . $date,
+                'date' => $date,
+                'date_label' => Carbon::parse($date)->format('d.m.Y'),
+                'type' => 'program_day',
+                'type_label' => 'Werkstatttag',
+                'source' => 'planning',
+                'note' => null,
+                'groups' => [[
+                    'id' => 'planung-alle-' . $date,
+                    'label' => 'Alle Teilnehmer',
+                    'bereich' => null,
+                    'runde' => null,
+                    'participants' => $alleTeilnehmer,
+                    'participants_count' => $alleTeilnehmer->count(),
+                ]],
+                'participants_count' => $alleTeilnehmer->count(),
+            ])
+            : $groupDays->values();
+        $days = $days->merge($workshopDays)->unique('date');
 
         foreach ($manualDays as $manualDay) {
             if (empty($manualDay['date'])) {
@@ -906,6 +934,11 @@ class ProjektBopController extends Controller
             ],
             'participants' => $alleTeilnehmer,
             'days' => $days,
+            'planning' => [
+                'rolltagDates' => $rolltagDates,
+                'workshopDates' => $workshopDates,
+                'feedbackDates' => $feedbackDates,
+            ],
         ];
     }
 

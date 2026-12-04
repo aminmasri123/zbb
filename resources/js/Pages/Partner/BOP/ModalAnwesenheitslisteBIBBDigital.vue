@@ -47,6 +47,8 @@ const form = reactive({
 const previewContext = ref(null)
 const allParticipants = ref([])
 const days = ref([])
+const planning = ref({})
+let previewDays = []
 const selectedDayId = ref(null)
 const manualDate = ref('')
 const manualNote = ref('')
@@ -356,6 +358,7 @@ const applyDraftPayload = (payload) => {
       selectedDayId.value = payload.selectedDayId
     }
 
+    applyPlannedDays()
     syncSignatures(payload.signatures || {}, { removeMissing: true })
     draftDirty.value = false
   } finally {
@@ -747,6 +750,8 @@ const appendProgramDays = (dates, source = 'auto') => {
 }
 
 const syncAutoProgramDays = () => {
+  if (planning.value.workshopDates?.length && !(form.startDate && form.endDate)) return
+
   const start = form.startDate || form.rolltagDate
   const end = form.endDate || form.feedbackDate
   if (!start || !end) return
@@ -812,6 +817,32 @@ const hydrateDays = (payloadDays) => {
   }
 }
 
+const applyPlannedDays = () => {
+  const { rolltagDates, workshopDates, feedbackDates } = planning.value
+  if (feedbackDates?.length && !feedbackDates.includes(form.feedbackDate)) {
+    form.feedbackDate = feedbackDates[0]
+  }
+  if (!rolltagDates?.length && !workshopDates?.length) return
+
+  const plannedRows = previewDays.filter((day) => day.type === 'rolltag'
+    ? rolltagDates?.includes(day.date)
+    : workshopDates?.includes(day.date))
+  const previousByDate = new Map(days.value.filter((day) => day.type !== 'feedback').map((day) => [day.date, day]))
+  const plannedDateSet = new Set(plannedRows.map((day) => day.date))
+  const otherDays = days.value.filter((day) => {
+    if (plannedDateSet.has(day.date)) return false
+    if (day.type === 'rolltag') return !rolltagDates?.length
+    if (!workshopDates?.length) return true
+    if (['generated_groups', 'planning'].includes(day.source)) return false
+    return day.source !== 'auto' || Boolean(form.startDate && form.endDate)
+  })
+
+  hydrateDays([...otherDays, ...plannedRows.map((day) => ({
+    ...day,
+    id: previousByDate.get(day.date)?.id ?? day.id,
+  }))].sort((a, b) => a.date.localeCompare(b.date)))
+}
+
 const loadPreview = async ({ includeDraft = false } = {}) => {
   loadingPreview.value = true
 
@@ -826,9 +857,18 @@ const loadPreview = async ({ includeDraft = false } = {}) => {
 
     previewContext.value = response.data.context
     allParticipants.value = response.data.participants || []
-    hydrateDays(response.data.days || [])
-    syncAutoProgramDays()
+    planning.value = response.data.planning || {}
+    previewDays = response.data.days || []
     if (includeDraft) await loadDraft({ silent: true, preloadedResponse: draftResponse })
+    const previous = days.value
+    const previewIds = new Set(previewDays.map((day) => day.id))
+    const previewDates = new Set(previewDays.map((day) => day.date))
+    hydrateDays([
+      ...previewDays.filter((day) => !previous.some((old) => old.date === day.date && old.id !== day.id && !previewIds.has(old.id))),
+      ...previous.filter((day) => !previewIds.has(day.id) && (includeDraft || previewDates.has(day.date))),
+    ].sort((a, b) => a.date.localeCompare(b.date)))
+    applyPlannedDays()
+    syncAutoProgramDays()
   } catch (error) {
     BibbSwal.fire('Fehler', await readBlobError(error), 'error')
   } finally {
@@ -1130,6 +1170,8 @@ const resetState = () => {
   form.includeSunday = false
   form.includeHolidays = false
   form.feedbackDate = ''
+  planning.value = {}
+  previewDays = []
   previewContext.value = null
   allParticipants.value = []
   days.value = []
@@ -1221,7 +1263,8 @@ onBeforeUnmount(() => {
 
           <label class="text-sm font-semibold text-gray-700">
             <span class="mb-1 block">Rolltag</span>
-            <input v-model="form.rolltagDate" type="date" class="w-full rounded border-gray-300 text-sm" />
+            <p v-if="planning.rolltagDates?.length" class="py-2 text-sm">{{ planning.rolltagDates.map(dateLabel).join(', ') }}</p>
+            <input v-else v-model="form.rolltagDate" type="date" class="w-full rounded border-gray-300 text-sm" />
           </label>
         </div>
 
@@ -1268,7 +1311,10 @@ onBeforeUnmount(() => {
 
         <label class="block text-sm font-semibold text-gray-700">
           <span class="mb-1 block">Feedbackgespräch</span>
-          <input v-model="form.feedbackDate" type="date" class="w-full rounded border-gray-300 text-sm" />
+          <select v-if="planning.feedbackDates?.length" v-model="form.feedbackDate" class="w-full rounded border-gray-300 text-sm">
+            <option v-for="date in planning.feedbackDates" :key="date" :value="date">{{ dateLabel(date) }}</option>
+          </select>
+          <input v-else v-model="form.feedbackDate" type="date" class="w-full rounded border-gray-300 text-sm" />
         </label>
 
         <button

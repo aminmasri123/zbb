@@ -288,12 +288,15 @@ class BopPartnerPackageController extends Controller
                     $this->addAttendanceLists($zip, $attendance, $temporary);
                 }
                 if ($includes(3)) {
+                    $workshopDates = $planning->datesForPhase($project->id, $partner->id, $year, $part, 'workshop_days');
+                    $feedbackDates = $planning->datesForPhase($project->id, $partner->id, $year, $part, 'wt_feedback');
                     $bibbScope = $this->exportRequest($request, [
                         'exportFormat' => 'A3',
                         'schuleIdInputBibb' => $partner->id,
                         'schuljahrInputBibb' => $year,
                         'teilInputBibb' => $part,
-                        'days' => [['date' => $date, 'selected' => true]],
+                        'days' => array_map(fn ($day) => ['date' => $day], [$date, ...$workshopDates]),
+                        'feedbackDate' => $feedbackDates[0] ?? null,
                     ]);
                     $this->add($zip, 'Anwesenheitsliste BO-BIBB DIN A3.docx',
                         $bop->anwesenheitslistePOBOExportWordBIBB($bibbScope, $project->id), $temporary);

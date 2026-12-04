@@ -1,6 +1,6 @@
 <?php
 namespace Tests\Feature;
-use App\Models\{Dokumente,User,Projekt,Partner,Personen,PersonenIstSchueler};
+use App\Models\{BopRun,Dokumente,User,Projekt,Partner,Personen,PersonenIstSchueler};
 use App\Services\Bop\BibbAttendanceWordTemplate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -26,10 +26,39 @@ class BibbAttendanceWordExportTest extends TestCase
             $project->teilnehmer()->attach($person, ['status'=>'aktiv']);
             PersonenIstSchueler::create(['person_id'=>$person->id,'schule_id'=>$school->id,'schuljahr'=>'2026','teil'=>'1','klasse'=>'7.'.(4-$i)]);
         }
+        $run = BopRun::create([
+            'projekt_id' => $project->id, 'partner_id' => $school->id,
+            'schuljahr' => '2026/2027', 'teil' => '_all', 'status' => 'planning',
+        ]);
+        foreach ([
+            'roll_day' => ['2026-09-07'],
+            'workshop_days' => ['2026-09-08', '2026-09-09'],
+            'wt_feedback' => ['2026-09-14'],
+        ] as $type => $dates) {
+            $run->phases()->create([
+                'phase_type' => $type, 'scope_type' => 'school', 'group_mode' => 'none',
+                'dates' => [...$dates, '2026-09-22'],
+                'part_date_assignments' => ['1' => $dates, '2' => ['2026-09-22']],
+            ]);
+        }
+        $scope = ['schuleIdInputBibb' => $school->id, 'schuljahrInputBibb' => '2026', 'teilInputBibb' => '1'];
+        $preview = $this->actingAs($user)->postJson(route('anwesenheitsliste.POBO.bibb.preview'), $scope)
+            ->assertOk()
+            ->assertJsonCount(3, 'days')
+            ->assertJsonPath('days.0.type', 'rolltag')
+            ->assertJsonPath('days.0.date', '2026-09-07')
+            ->assertJsonPath('days.1.date', '2026-09-08')
+            ->assertJsonPath('days.2.date', '2026-09-09')
+            ->assertJsonPath('planning.feedbackDates', ['2026-09-14']);
+
         foreach(['A3','A4'] as $format) {
-            $response=$this->actingAs($user)->post(route('anwesenheitsliste.POBO.bibb.export.word'),[
-                'exportFormat'=>$format,'schuleIdInputBibb'=>$school->id,'schuljahrInputBibb'=>'2026','teilInputBibb'=>'1',
-                'days'=>[['date'=>'2026-05-14','selected'=>true], ['date'=>'2026-09-08','selected'=>true], ['date'=>'2026-09-19','selected'=>true], ['date'=>'2026-09-20','selected'=>true]],
+            $response=$this->actingAs($user)->post(route('anwesenheitsliste.POBO.bibb.export.word'), $scope + [
+                'exportFormat' => $format,
+                'feedbackDate' => $preview->json('planning.feedbackDates.0'),
+                'days' => [
+                    ...array_map(fn ($date) => ['date' => $date], array_column($preview->json('days'), 'date')),
+                    ['date' => '2026-05-14'], ['date' => '2026-09-19'], ['date' => '2026-09-20'],
+                ],
             ])->assertOk();
             $path=$response->getFile()->getPathname();
             $zip=new ZipArchive;$zip->open($path);
@@ -45,7 +74,7 @@ class BibbAttendanceWordExportTest extends TestCase
                     $this->assertSame(['Testname1','Testname2','Testname3'], $names);
                 }
                 $this->assertStringNotContainsString('${nachname',$doc->textContent);
-                $this->assertStringContainsString('08.09.2026', $doc->textContent);
+                $this->assertMatchesRegularExpression('/07\.09\.2026.*08\.09\.2026.*09\.09\.2026.*14\.09\.2026/s', $doc->textContent);
                 foreach (['14.05.2026', '19.09.2026', '20.09.2026'] as $excluded) $this->assertStringNotContainsString($excluded, $doc->textContent);
                 $this->assertSame(file_get_contents(public_path('img/bop/kooperationspartner.png')),$zip->getFromName('word/media/bop-attendance-footer.png'));
             } finally {$zip->close();unlink($path);}

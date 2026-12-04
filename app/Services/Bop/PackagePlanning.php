@@ -7,6 +7,11 @@ use App\Models\PersonenIstSchueler;
 
 class PackagePlanning
 {
+    public function datesForPhase(int $project, int $school, string $year, string $part, string $type): array
+    {
+        return $this->dates($this->phase($project, $school, $year, $part, $type), $project, $school, $year, $part);
+    }
+
     public function phase(int $project, int $school, string $year, string $part, string $type)
     {
         $normalized = trim(preg_replace('/^Teil\s*/i', '', $part));
